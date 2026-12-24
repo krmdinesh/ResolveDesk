@@ -3,6 +3,24 @@ name: ResolveDesk Docker CI
 on:
   workflow_dispatch:
 
+  push:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - "frontend/**"
+      - "compose.yaml"
+      - "compose.ci.yaml"
+      - ".github/workflows/docker-ci.yml"
+
+  pull_request:
+    branches: [main]
+    paths:
+      - "backend/**"
+      - "frontend/**"
+      - "compose.yaml"
+      - "compose.ci.yaml"
+      - ".github/workflows/docker-ci.yml"
+
 permissions:
   contents: read
 
