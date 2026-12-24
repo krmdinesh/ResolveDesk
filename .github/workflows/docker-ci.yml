@@ -8,6 +8,8 @@ on:
     paths:
       - "backend/**"
       - "frontend/**"
+      - "Dockerfile"
+      - ".dockerignore"
       - "compose.yaml"
       - "compose.ci.yaml"
       - ".github/workflows/docker-ci.yml"
@@ -17,6 +19,8 @@ on:
     paths:
       - "backend/**"
       - "frontend/**"
+      - "Dockerfile"
+      - ".dockerignore"
       - "compose.yaml"
       - "compose.ci.yaml"
       - ".github/workflows/docker-ci.yml"
@@ -81,6 +85,64 @@ jobs:
             -e "TEST_EMAIL=$TEST_EMAIL" \
             -e "TEST_PASSWORD=$TEST_PASSWORD" \
             backend npm test
+
+      - name: Check deployment health
+        run: |
+          curl -fsS http://localhost:10000/health | jq -e '.status == "healthy" and .database == "connected"'
+
+      - name: Check deployment frontend
+        run: |
+          curl -fsS http://localhost:10000/ -o /tmp/deployment.html
+          grep -q 'id="root"' /tmp/deployment.html
+
+          ASSET=$(grep -oE '/assets/[^"]+\.js' /tmp/deployment.html | head -n 1)
+          test -n "$ASSET"
+          curl -fsS "http://localhost:10000$ASSET" -o /dev/null
+
+      - name: Check deployment API protection
+        run: |
+          STATUS=$(curl -sS -o /dev/null -w '%{http_code}' http://localhost:10000/api/tickets)
+          test "$STATUS" = "401"
+
+      - name: Check deployment Socket.IO
+        run: |
+          curl -fsS \
+            -H "Origin: http://localhost:10000" \
+            "http://localhost:10000/socket.io/?EIO=4&transport=polling" | grep -q '^0'
+
+          STATUS=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H "Origin: https://untrusted.example" \
+            "http://localhost:10000/socket.io/?EIO=4&transport=polling")
+
+          test "$STATUS" = "403"
+
+      - name: Check deployment authentication
+        run: |
+          TEST_EMAIL="deployment-ci@example.com"
+          TEST_PASSWORD="Ci-$(openssl rand -hex 16)!"
+          echo "::add-mask::$TEST_PASSWORD"
+
+          curl -fsS \
+            -H "Content-Type: application/json" \
+            -d "$(jq -n --arg email "$TEST_EMAIL" --arg password "$TEST_PASSWORD" '{name:"Deployment Employee",email:$email,password:$password}')" \
+            http://localhost:10000/api/auth/register \
+            -o /dev/null
+
+          LOGIN=$(curl -fsS \
+            -H "Content-Type: application/json" \
+            -d "$(jq -n --arg email "$TEST_EMAIL" --arg password "$TEST_PASSWORD" '{email:$email,password:$password}')" \
+            http://localhost:10000/api/auth/login)
+
+          TOKEN=$(echo "$LOGIN" | jq -er '.token | select(type == "string" and length > 0)')
+          echo "::add-mask::$TOKEN"
+
+          curl -fsS \
+            -H "Authorization: Bearer $TOKEN" \
+            http://localhost:10000/api/auth/me | jq -e '.role == "employee"'
+
+      - name: Check deployment secret isolation
+        run: |
+          docker compose exec -T deployment sh -c 'test ! -f /app/.env && test ! -f /app/public/.env'
 
       - name: Show container logs on failure
         if: failure()

@@ -1,0 +1,13 @@
+.git
+.github
+**/node_modules
+**/.env
+**/.env.*
+**/dist
+**/coverage
+**/*.log
+**/*.pem
+**/*.key
+**/*.p12
+**/.vscode
+frontend/src/components-old

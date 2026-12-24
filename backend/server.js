@@ -5,6 +5,8 @@ const mongoose = require("mongoose");
 const cors = require("cors");
 const http = require("http");
 const helmet = require("helmet");
+const path = require("path");
+const fs = require("fs");
 const { rateLimit } = require("express-rate-limit");
 
 const authRoutes = require("./routes/authRoutes");
@@ -23,21 +25,65 @@ if (!process.env.MONGO_URI || !process.env.JWT_SECRET) {
 const app = express();
 const server = http.createServer(app);
 
-const io = initializeSocket(server);
+const isProduction = process.env.NODE_ENV === "production";
+
+const serveFrontend = process.env.SERVE_FRONTEND === "true";
+
+const frontendPath = path.join(__dirname, "public");
+
+let allowedOrigin;
+
+try {
+    const origin = new URL(
+        process.env.CLIENT_ORIGIN ||
+        process.env.RENDER_EXTERNAL_URL ||
+        "http://localhost:5173"
+    );
+
+    if (!["http:", "https:"].includes(origin.protocol)) {
+        throw new Error("Invalid protocol");
+    }
+
+    allowedOrigin = origin.origin;
+
+} catch {
+    console.error("Invalid client origin configuration");
+    process.exit(1);
+}
+
+if (
+    serveFrontend &&
+    !fs.existsSync(path.join(frontendPath, "index.html"))
+) {
+    console.error("Frontend production build is missing");
+    process.exit(1);
+}
+
+if (process.env.TRUST_PROXY === "1") {
+    app.set("trust proxy", 1);
+}
+
+const io = initializeSocket(server, allowedOrigin);
 
 app.set("io", io);
 app.disable("x-powered-by");
 
-const isProduction = process.env.NODE_ENV === "production";
+const useHttpsHeaders =
+    isProduction && allowedOrigin.startsWith("https://");
 
 app.use(helmet({
-    strictTransportSecurity: isProduction
+    strictTransportSecurity: useHttpsHeaders
         ? undefined
         : false,
 
     contentSecurityPolicy: {
         directives: {
-            "upgrade-insecure-requests": isProduction
+            "connect-src": [
+                "'self'",
+                allowedOrigin.replace(/^http/, "ws")
+            ],
+
+            "upgrade-insecure-requests": useHttpsHeaders
                 ? []
                 : null
         }
@@ -45,8 +91,10 @@ app.use(helmet({
 }));
 
 app.use(cors({
-    origin: "http://localhost:5173",
+    origin: allowedOrigin,
+
     methods: ["GET", "POST", "PATCH"],
+
     allowedHeaders: [
         "Content-Type",
         "Authorization"
@@ -87,6 +135,17 @@ const registerLimiter = rateLimit({
     }
 });
 
+app.get("/health", (req, res) => {
+    const connected = mongoose.connection.readyState === 1;
+
+    res.setHeader("Cache-Control", "no-store");
+
+    res.status(connected ? 200 : 503).json({
+        status: connected ? "healthy" : "unhealthy",
+        database: connected ? "connected" : "disconnected"
+    });
+});
+
 app.use("/api", (req, res, next) => {
     res.setHeader("Cache-Control", "no-store");
     next();
@@ -108,9 +167,34 @@ app.use("/api/analytics", analyticsRoutes);
 app.use("/api/comments", commentRoutes);
 app.use("/api/assistant", assistantRoutes);
 
-app.get("/", (req, res) => {
-    res.send("ResolveDesk Backend is Running");
+app.use("/api", (req, res) => {
+    res.status(404).json({
+        message: "Route not found"
+    });
 });
+
+if (serveFrontend) {
+    app.use(express.static(frontendPath));
+
+    app.get(/.*/, (req, res, next) => {
+        if (
+            req.path.startsWith("/socket.io") ||
+            path.extname(req.path) ||
+            !req.accepts("html")
+        ) {
+            return next();
+        }
+
+        res.sendFile(
+            path.join(frontendPath, "index.html")
+        );
+    });
+
+} else {
+    app.get("/", (req, res) => {
+        res.send("ResolveDesk Backend is Running");
+    });
+}
 
 app.use((req, res) => {
     res.status(404).json({
@@ -142,18 +226,24 @@ app.use((error, req, res, next) => {
     });
 });
 
-const PORT = process.env.PORT || 5000;
+const PORT = Number(process.env.PORT || 5000);
+
+const DB_NAME =
+    process.env.MONGO_DB_NAME || "resolvedesk";
 
 mongoose.connect(process.env.MONGO_URI, {
-    dbName: "resolvedesk"
+    dbName: DB_NAME
 })
 .then(() => {
     console.log("MongoDB Connected Successfully");
 
-    server.listen(PORT, () => {
+    server.listen(PORT, "0.0.0.0", () => {
         console.log(`Server running on port ${PORT}`);
         console.log("Socket.IO Server Ready");
         console.log("Security Middleware Activated");
+        console.log(
+            `Frontend serving: ${serveFrontend ? "Enabled" : "Disabled"}`
+        );
     });
 })
 .catch(() => {

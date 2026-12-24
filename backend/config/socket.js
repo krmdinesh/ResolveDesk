@@ -2,19 +2,31 @@ const { Server } = require("socket.io");
 const jwt = require("jsonwebtoken");
 const User = require("../models/User");
 
-function initializeSocket(server) {
+function initializeSocket(
+    server,
+    allowedOrigin = "http://localhost:5173"
+) {
     const io = new Server(server, {
         cors: {
-            origin: "http://localhost:5173",
+            origin: allowedOrigin,
             methods: ["GET", "POST"]
+        },
+
+        allowRequest: (req, callback) => {
+            const origin = req.headers.origin;
+
+            callback(
+                null,
+                !origin || origin === allowedOrigin
+            );
         }
     });
 
     io.use(async (socket, next) => {
         try {
-            const token = socket.handshake.auth.token;
+            const token = socket.handshake.auth?.token;
 
-            if (!token) {
+            if (!token || typeof token !== "string") {
                 return next(new Error("Token required"));
             }
 
@@ -61,7 +73,13 @@ function initializeSocket(server) {
 
         const expiryTimer = setTimeout(() => {
             socket.disconnect(true);
-        }, Math.max(0, socket.data.expiresAt - Date.now()));
+        }, Math.min(
+            2147483647,
+            Math.max(
+                0,
+                socket.data.expiresAt - Date.now()
+            )
+        ));
 
         console.log("Socket connected:", socket.data.role);
 
