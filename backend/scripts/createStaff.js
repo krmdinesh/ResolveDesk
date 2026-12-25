@@ -1,59 +1,41 @@
-require("dotenv").config();
-
+@'
 const mongoose = require("mongoose");
 const bcrypt = require("bcryptjs");
-const crypto = require("crypto");
+const User = require("./models/User");
 
-const User = require("../models/User");
-
-const createStaff = async () => {
+(async () => {
     try {
-        const [role, email, name] = process.argv.slice(2);
+        const uri = process.env.CLOUD_MONGO_URI;
 
-        if (
-            !["admin", "engineer"].includes(role) ||
-            !email ||
-            !name
-        ) {
-            throw new Error("Invalid staff details");
+        if (!uri || new URL(uri).username !== "resolvedesk_cloud") {
+            throw new Error("Invalid cloud database configuration");
         }
 
-        await mongoose.connect(process.env.MONGO_URI, {
-            dbName: "resolvedesk"
+        await mongoose.connect(uri, {
+            dbName: "resolvedesk_demo"
         });
 
-        await User.init();
+        const password = process.env.ADMIN_RESET_PASSWORD;
+        const hash = await bcrypt.hash(password, 12);
 
-        const existingUser = await User.findOne({
-            email: email.trim().toLowerCase()
-        });
+        const result = await User.updateOne(
+            {
+                email: "admin-cloud@example.com",
+                role: "admin"
+            },
+            {
+                $set: { password: hash }
+            }
+        );
 
-        if (existingUser) {
-            console.log("User already exists");
-            return;
-        }
+        console.log(result.modifiedCount === 1
+            ? "ADMIN PASSWORD RESET SUCCESS"
+            : "ADMIN PASSWORD RESET FAILED");
 
-        const password = crypto.randomBytes(16).toString("hex");
-        const hashedPassword = await bcrypt.hash(password, 12);
-
-        await User.create({
-            name,
-            email,
-            password: hashedPassword,
-            role
-        });
-
-        console.log("Account created successfully");
-        console.log("Role:", role);
-        console.log("Email:", email);
-        console.log("Password:", password);
-
-    } catch (error) {
-        console.log("Failed:", error.message);
-
+    } catch (e) {
+        console.log("FAILED:", e.name, e.code);
     } finally {
         await mongoose.disconnect();
     }
-};
-
-createStaff();
+})();
+'@ | node
