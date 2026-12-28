@@ -6,9 +6,13 @@ const {
     generateSuggestion
 } = require("../services/geminiService");
 
+const {
+    reserveGeminiRequest
+} = require("../services/geminiQuota");
+
 let requestTimes = [];
 
-function allowGeminiRequest() {
+function allowLocalGeminiRequest() {
     const now = Date.now();
 
     requestTimes = requestTimes.filter(
@@ -28,6 +32,23 @@ function allowGeminiRequest() {
 
     requestTimes.push(now);
     return true;
+}
+
+function hasCloudGeminiAccess(user) {
+    if (process.env.GEMINI_CLOUD_ENABLED !== "true") {
+        return false;
+    }
+
+    const allowedIds = new Set(
+        (process.env.GEMINI_ALLOWED_USER_IDS || "")
+            .split(",")
+            .map(id => id.trim().toLowerCase())
+            .filter(id => /^[a-f0-9]{24}$/.test(id))
+    );
+
+    const userId = String(user?._id || "").toLowerCase();
+
+    return allowedIds.has(userId);
 }
 
 const suggestSolution = async (req, res) => {
@@ -59,7 +80,46 @@ const suggestSolution = async (req, res) => {
             return res.json(fallback);
         }
 
-        if (!allowGeminiRequest()) {
+        const isCloud =
+            process.env.NODE_ENV === "production";
+
+        if (
+            isCloud &&
+            !hasCloudGeminiAccess(req.user)
+        ) {
+            return res.json({
+                ...fallback,
+                source: "knowledge-base (AI unavailable for this account)"
+            });
+        }
+
+        if (!process.env.GEMINI_API_KEY) {
+            return res.json({
+                ...fallback,
+                source: "knowledge-base (Gemini unavailable)"
+            });
+        }
+
+        let allowed;
+
+        try {
+            allowed = isCloud
+                ? await reserveGeminiRequest()
+                : allowLocalGeminiRequest();
+
+        } catch (error) {
+            console.error(
+                "Gemini quota check failed:",
+                error.name
+            );
+
+            return res.json({
+                ...fallback,
+                source: "knowledge-base (AI usage check unavailable)"
+            });
+        }
+
+        if (!allowed) {
             return res.json({
                 ...fallback,
                 source: "knowledge-base (AI limit reached)"

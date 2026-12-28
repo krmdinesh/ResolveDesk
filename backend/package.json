@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "main": "index.js",
   "scripts": {
-    "test": "node --test tests/resolvedesk.test.js"
+    "test": "node --test tests/resolvedesk.test.js tests/geminiQuota.test.js"
   },
   "keywords": [],
   "author": "",
