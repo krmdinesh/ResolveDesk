@@ -16,6 +16,7 @@ const commentRoutes = require("./routes/commentRoutes");
 const assistantRoutes = require("./routes/assistantRoutes");
 
 const initializeSocket = require("./config/socket");
+const configureProxy = require("./config/proxy");
 
 if (!process.env.MONGO_URI || !process.env.JWT_SECRET) {
     console.error("Required environment variables are missing");
@@ -59,9 +60,7 @@ if (
     process.exit(1);
 }
 
-if (process.env.TRUST_PROXY === "1") {
-    app.set("trust proxy", 1);
-}
+configureProxy(app);
 
 const io = initializeSocket(server, allowedOrigin);
 
